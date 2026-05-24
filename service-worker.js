@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fmt-command-cockpit-v2-firebase';
+const CACHE_NAME = 'fmt-command-cockpit-v3-action-filters';
 const ASSETS = [
   './',
   './index.html',

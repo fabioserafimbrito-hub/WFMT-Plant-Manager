@@ -5,6 +5,10 @@
   let state = loadState();
   let selectedReportId = null;
   let actionFilter = "open";
+  const ACTION_IMPACT_TYPES = ["Cliente", "Prazo", "Qualidade", "Custo", "EBITDA", "Cultura", "Pessoas", "Capacidade", "Segurança", "Outro"];
+  const ACTION_SOURCE_TYPES = ["Manual", "Checkpoint", "Reunião", "KPI", "Playbook"];
+  const ACTION_STATUSES = ["Aberta", "Em curso", "Bloqueada", "Escalada", "Fechada"];
+  const ACTION_PRIORITIES = ["Normal", "Alta", "Crítica"];
   let applyingRemoteState = false;
   let pendingCloudTimer = null;
   let unsubscribeCloud = null;
@@ -107,6 +111,80 @@
     return CONFIG.checkpoints[id] || CONFIG.checkpoints.daily_kpi;
   }
 
+  function checkpointTitle(id) {
+    return id ? checkpointById(id).title : "Manual";
+  }
+
+  function areaNameById(id) {
+    const area = (CONFIG.areas || []).find((a) => a.id === id);
+    return area ? area.name : (id || "Sem área");
+  }
+
+  function inferAreaFromCheckpoint(checkpointId, source = "") {
+    const cp = checkpointId ? checkpointById(checkpointId) : null;
+    const category = cp?.category || "";
+    const text = `${cp?.title || ""} ${source || ""}`.toLowerCase();
+    if (checkpointId === "engineering_design" || checkpointId === "engineering_process_owner" || category === "engineering") return "engineering";
+    if (checkpointId === "customer_service" || category === "customer") return "customer_service";
+    if (checkpointId === "pmo_planning" || category === "planning") return "pmo";
+    if (checkpointId === "tool_services_logistics" || category === "logistics" || text.includes("logistic")) return "logistics";
+    if (checkpointId === "soft_hard_pcd" || text.includes("soft") || text.includes("hard") || text.includes("pcd")) return "operations";
+    if (checkpointId === "maintenance_tool_management" || text.includes("manutenção") || text.includes("maintenance")) return "maintenance";
+    if (checkpointId === "operations_process_owner" || category === "operations") return "operations";
+    if (checkpointId === "vp_biweekly" || category === "vp") return "governance";
+    return "";
+  }
+
+  function inferSourceType(action = {}) {
+    if (action.sourceType) return action.sourceType;
+    const cp = action.checkpointId ? checkpointById(action.checkpointId) : null;
+    if (cp?.type === "meeting") return "Reunião";
+    if (action.source && action.source !== "Manual") return "Checkpoint";
+    return "Manual";
+  }
+
+  function inferImpactType(action = {}) {
+    if (action.impactType) return action.impactType;
+    const text = `${action.impact || ""} ${action.title || ""}`.toLowerCase();
+    if (text.includes("cliente") || text.includes("customer") || text.includes("otd")) return "Cliente";
+    if (text.includes("prazo") || text.includes("atras") || text.includes("lead time")) return "Prazo";
+    if (text.includes("qualidade") || text.includes("nc") || text.includes("reclama")) return "Qualidade";
+    if (text.includes("custo") || text.includes("material") || text.includes("sucata") || text.includes("retrab")) return "Custo";
+    if (text.includes("ebitda") || text.includes("produtiv") || text.includes("horas")) return "EBITDA";
+    if (text.includes("cultura") || text.includes("ownership") || text.includes("não é comigo")) return "Cultura";
+    if (text.includes("capacidade") || text.includes("gargalo") || text.includes("oee")) return "Capacidade";
+    return "";
+  }
+
+  function normalizeAction(action = {}) {
+    const checkpointId = action.checkpointId || "";
+    const source = action.source || (checkpointId ? checkpointTitle(checkpointId) : "Manual");
+    const sourceType = inferSourceType({ ...action, checkpointId, source });
+    const area = action.area || inferAreaFromCheckpoint(checkpointId, source);
+    const impactType = inferImpactType(action);
+    return {
+      ...action,
+      id: action.id || uid("action"),
+      source,
+      sourceType,
+      checkpointId,
+      area,
+      impactType,
+      status: action.status || "Aberta",
+      priority: action.priority || "Normal",
+      createdAt: action.createdAt || new Date().toISOString(),
+      updatedAt: action.updatedAt || action.createdAt || new Date().toISOString()
+    };
+  }
+
+  function priorityRank(value) {
+    return { "Crítica": 3, "Alta": 2, "Normal": 1 }[value] || 0;
+  }
+
+  function dateOnly(value) {
+    return value ? String(value).slice(0, 10) : "";
+  }
+
   function init() {
     $("#appMotto").textContent = CONFIG.app.motto;
     bindNavigation();
@@ -173,6 +251,7 @@
     if (pushBtn) pushBtn.addEventListener("click", () => pushStateToCloud(true));
     if (pullBtn) pullBtn.addEventListener("click", () => pullStateFromCloud(false));
     if (mergeBtn) mergeBtn.addEventListener("click", () => pullStateFromCloud(true));
+    bindActionFilterControls();
     $("#generateCultureReportBtn").addEventListener("click", generateCultureReport);
     $("#installHelpBtn").addEventListener("click", () => {
       showModal("Instalação iOS", `<p>Publica no GitHub Pages, abre o link no Safari, toca em <strong>Partilhar</strong> e escolhe <strong>Adicionar ao ecrã principal</strong>.</p><p>A app guarda os dados localmente no iPhone.</p>`);
@@ -184,6 +263,26 @@
         renderActions();
       });
     });
+  }
+
+  function bindActionFilterControls() {
+    const ids = [
+      "actionSearch", "actionOwnerFilter", "actionSourceTypeFilter", "actionCheckpointFilter", "actionAreaFilter",
+      "actionPriorityFilter", "actionStatusFilter", "actionImpactFilter", "actionDueFromFilter", "actionDueToFilter",
+      "actionCreatedFromFilter", "actionCreatedToFilter", "actionLazaroFilter", "actionSortFilter"
+    ];
+    ids.forEach((id) => {
+      const el = $(`#${id}`);
+      if (!el) return;
+      el.addEventListener("input", renderActions);
+      el.addEventListener("change", renderActions);
+    });
+    const reset = $("#resetActionFiltersBtn");
+    if (reset) reset.addEventListener("click", resetActionFilters);
+    const copy = $("#copyFilteredActionsBtn");
+    if (copy) copy.addEventListener("click", copyFilteredActions);
+    const download = $("#downloadFilteredActionsBtn");
+    if (download) download.addEventListener("click", downloadFilteredActionsCsv);
   }
 
   function renderAll() {
@@ -201,6 +300,17 @@
     const options = checkpointOptions().map((c) => `<option value="${c.id}">${c.day} ${c.time} — ${escapeHtml(c.title)}</option>`).join("");
     $("#checkpointSelect").innerHTML = options;
     $("#configCheckpointSelect").innerHTML = options;
+    const actionCp = $("#actionCheckpointFilter");
+    if (actionCp) actionCp.innerHTML = `<option value="">Todas</option>${options}`;
+    const actionArea = $("#actionAreaFilter");
+    if (actionArea) {
+      const areaOptions = [`<option value="">Todas</option>`, `<option value="operations">Operações</option>`, `<option value="governance">Governance</option>`]
+        .concat((CONFIG.areas || []).map((a) => `<option value="${a.id}">${escapeHtml(a.name)}</option>`))
+        .join("");
+      actionArea.innerHTML = areaOptions;
+    }
+    const impact = $("#actionImpactFilter");
+    if (impact) impact.innerHTML = `<option value="">Todos</option>${ACTION_IMPACT_TYPES.map((x) => `<option>${x}</option>`).join("")}`;
   }
 
   function getRecommendedCheckpointId() {
@@ -479,9 +589,14 @@
       due: a.due || "",
       impact: a.impact || "",
       source: state.active.title,
+      sourceType: checkpointById(state.active.checkpointId).type === "meeting" ? "Reunião" : "Playbook",
+      checkpointId: state.active.checkpointId,
+      area: inferAreaFromCheckpoint(state.active.checkpointId, state.active.title),
+      impactType: inferImpactType({ title: a.proposal || a.fact, impact: a.impact || "" }),
       priority: "Normal",
       status: "Aberta",
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
     });
     saveState();
     renderSessionActions();
@@ -496,18 +611,43 @@
 
   function showActionEditor(scope, action = null, index = null) {
     const isEdit = !!action;
-    const item = action || { title: "", owner: "", due: "", impact: "", priority: "Normal", status: "Aberta", source: state.active?.title || "Manual" };
+    const base = state.active ? {
+      title: "",
+      owner: "",
+      due: "",
+      impact: "",
+      priority: "Normal",
+      status: "Aberta",
+      source: state.active.title,
+      sourceType: checkpointById(state.active.checkpointId).type === "meeting" ? "Reunião" : "Checkpoint",
+      checkpointId: state.active.checkpointId,
+      area: inferAreaFromCheckpoint(state.active.checkpointId, state.active.title),
+      impactType: ""
+    } : { title: "", owner: "", due: "", impact: "", priority: "Normal", status: "Aberta", source: "Manual", sourceType: "Manual", checkpointId: "", area: "", impactType: "" };
+    const item = normalizeAction(action || base);
+    const cpOptions = [`<option value="">Manual / sem reunião</option>`]
+      .concat(checkpointOptions().map((c) => `<option value="${c.id}" ${item.checkpointId === c.id ? "selected" : ""}>${c.day} ${c.time} — ${escapeHtml(c.title)}</option>`))
+      .join("");
+    const areaOptions = [`<option value="" ${!item.area ? "selected" : ""}>Sem área</option>`, `<option value="operations" ${item.area === "operations" ? "selected" : ""}>Operações</option>`, `<option value="governance" ${item.area === "governance" ? "selected" : ""}>Governance</option>`]
+      .concat((CONFIG.areas || []).map((a) => `<option value="${a.id}" ${item.area === a.id ? "selected" : ""}>${escapeHtml(a.name)}</option>`))
+      .join("");
     showModal(isEdit ? "Editar ação" : "Nova ação", `
       <div class="form-grid">
         <label>Ação<input id="modalActionTitle" value="${escapeHtml(item.title)}" placeholder="Ação concreta" /></label>
         <label>Dono<input id="modalActionOwner" value="${escapeHtml(item.owner)}" placeholder="Dono nominal" /></label>
         <label>Prazo<input id="modalActionDue" type="date" value="${escapeHtml(item.due)}" /></label>
-        <label>Prioridade<select id="modalActionPriority">${["Normal", "Alta", "Crítica"].map((p) => `<option ${item.priority === p ? "selected" : ""}>${p}</option>`).join("")}</select></label>
-        <label>Estado<select id="modalActionStatus">${["Aberta", "Em curso", "Bloqueada", "Escalada", "Fechada"].map((s) => `<option ${item.status === s ? "selected" : ""}>${s}</option>`).join("")}</select></label>
+        <label>Criticidade<select id="modalActionPriority">${ACTION_PRIORITIES.map((p) => `<option ${item.priority === p ? "selected" : ""}>${p}</option>`).join("")}</select></label>
+        <label>Estado<select id="modalActionStatus">${ACTION_STATUSES.map((st) => `<option ${item.status === st ? "selected" : ""}>${st}</option>`).join("")}</select></label>
+        <label>Cockpit / origem<select id="modalActionSourceType">${ACTION_SOURCE_TYPES.map((st) => `<option ${item.sourceType === st ? "selected" : ""}>${st}</option>`).join("")}</select></label>
+        <label>Reunião / checkpoint<select id="modalActionCheckpoint">${cpOptions}</select></label>
+        <label>Área<select id="modalActionArea">${areaOptions}</select></label>
+        <label>Impacto principal<select id="modalActionImpactType"><option value="" ${!item.impactType ? "selected" : ""}>Não classificado</option>${ACTION_IMPACT_TYPES.map((x) => `<option ${item.impactType === x ? "selected" : ""}>${x}</option>`).join("")}</select></label>
         <label>Impacto<input id="modalActionImpact" value="${escapeHtml(item.impact)}" placeholder="Cliente, prazo, custo, EBITDA, cultura" /></label>
       </div>
     `, () => {
-      const updated = {
+      const checkpointId = $("#modalActionCheckpoint").value;
+      const checkpoint = checkpointId ? checkpointById(checkpointId) : null;
+      const updated = normalizeAction({
         ...item,
         id: item.id || uid("action"),
         title: $("#modalActionTitle").value.trim(),
@@ -515,10 +655,15 @@
         due: $("#modalActionDue").value,
         priority: $("#modalActionPriority").value,
         status: $("#modalActionStatus").value,
+        sourceType: $("#modalActionSourceType").value,
+        checkpointId,
+        source: checkpoint ? checkpoint.title : (item.source || "Manual"),
+        area: $("#modalActionArea").value || inferAreaFromCheckpoint(checkpointId, checkpoint?.title || item.source),
+        impactType: $("#modalActionImpactType").value,
         impact: $("#modalActionImpact").value.trim(),
-        source: item.source || state.active?.title || "Manual",
-        createdAt: item.createdAt || new Date().toISOString()
-      };
+        createdAt: item.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      });
       if (!updated.title) { toast("Ação precisa de descrição."); return false; }
       if (scope === "session") {
         if (isEdit) state.active.actions[index] = updated;
@@ -535,25 +680,45 @@
       toast(isEdit ? "Ação atualizada." : "Ação criada.");
       return true;
     });
+
+    const cpSelect = $("#modalActionCheckpoint");
+    const areaSelect = $("#modalActionArea");
+    const sourceTypeSelect = $("#modalActionSourceType");
+    if (cpSelect) {
+      cpSelect.addEventListener("change", () => {
+        const cpId = cpSelect.value;
+        const cp = cpId ? checkpointById(cpId) : null;
+        if (cp && sourceTypeSelect) sourceTypeSelect.value = cp.type === "meeting" ? "Reunião" : "Checkpoint";
+        if (areaSelect) areaSelect.value = inferAreaFromCheckpoint(cpId, cp?.title || "");
+      });
+    }
   }
 
   function actionHtml(action, index = null, scope = "global") {
-    const overdue = isOverdue(action);
-    const critical = action.priority === "Crítica";
-    return `<div class="action-card ${overdue ? "overdue" : ""} ${critical ? "critical" : ""}" data-action-index="${index}" data-action-scope="${scope}">
+    const a = normalizeAction(action);
+    const overdue = isOverdue(a);
+    const critical = a.priority === "Crítica";
+    const areaLabel = a.area ? areaNameById(a.area) : "Sem área";
+    const checkpointLabel = a.checkpointId ? checkpointTitle(a.checkpointId) : (a.source || "Manual");
+    return `<div class="action-card ${overdue ? "overdue" : ""} ${critical ? "critical" : ""}" data-action-index="${index}" data-action-id="${escapeHtml(a.id || "")}" data-action-scope="${scope}">
       <div class="action-top">
         <div>
-          <div class="action-title">${escapeHtml(action.title || "Ação sem descrição")}</div>
+          <div class="action-title">${escapeHtml(a.title || "Ação sem descrição")}</div>
           <div class="action-meta">
-            <span>Dono: ${escapeHtml(action.owner || "SEM DONO")}</span>
-            <span>Prazo: ${formatDate(action.due)}</span>
-            <span>${escapeHtml(action.status || "Aberta")}</span>
-            <span>${escapeHtml(action.priority || "Normal")}</span>
+            <span>Dono: ${escapeHtml(a.owner || "SEM DONO")}</span>
+            <span>Prazo: ${formatDate(a.due)}</span>
+            <span>${escapeHtml(a.status || "Aberta")}</span>
+            <span>${escapeHtml(a.priority || "Normal")}</span>
+            <span>${escapeHtml(a.sourceType || "Manual")}</span>
+            <span>${escapeHtml(checkpointLabel)}</span>
+            <span>${escapeHtml(areaLabel)}</span>
+            ${a.impactType ? `<span>Impacto: ${escapeHtml(a.impactType)}</span>` : ""}
           </div>
         </div>
-        <span class="pill ${overdue ? "status-Vermelho" : ""}">${overdue ? "Atrasada" : escapeHtml(action.source || "Manual")}</span>
+        <span class="pill ${overdue ? "status-Vermelho" : ""}">${overdue ? "Atrasada" : escapeHtml(a.source || "Manual")}</span>
       </div>
-      <p class="muted">${escapeHtml(action.impact || "Sem impacto registado")}</p>
+      <p class="muted">${escapeHtml(a.impact || "Sem impacto registado")}</p>
+      <div class="action-foot muted">Criada: ${a.createdAt ? escapeHtml(new Date(a.createdAt).toLocaleDateString("pt-PT")) : "—"}${a.updatedAt ? ` · Atualizada: ${escapeHtml(new Date(a.updatedAt).toLocaleDateString("pt-PT"))}` : ""}</div>
       <div class="button-row">
         <button class="ghost edit-action">Editar</button>
         <button class="secondary close-action">Fechar</button>
@@ -567,33 +732,36 @@
       const card = btn.closest(".action-card");
       const index = Number(card.dataset.actionIndex);
       const scope = card.dataset.actionScope;
-      const action = scope === "session" ? state.active.actions[index] : filteredActions()[index] || state.actions[index];
-      const realIndex = scope === "session" ? index : state.actions.findIndex((a) => a.id === action.id);
+      const actionId = card.dataset.actionId;
+      const action = scope === "session" ? state.active.actions[index] : state.actions.find((a) => a.id === actionId) || filteredActions()[index] || state.actions[index];
+      const realIndex = scope === "session" ? index : state.actions.findIndex((a) => a.id === action?.id);
       showActionEditor(scope, action, realIndex);
     }));
     $$(".close-action", root).forEach((btn) => btn.addEventListener("click", () => {
       const card = btn.closest(".action-card");
       const index = Number(card.dataset.actionIndex);
       const scope = card.dataset.actionScope;
+      const actionId = card.dataset.actionId;
       if (scope === "session") state.active.actions[index].status = "Fechada";
       else {
-        const action = filteredActions()[index] || state.actions[index];
-        const realIndex = state.actions.findIndex((a) => a.id === action.id);
-        state.actions[realIndex].status = "Fechada";
+        const action = state.actions.find((a) => a.id === actionId) || filteredActions()[index] || state.actions[index];
+        const realIndex = state.actions.findIndex((a) => a.id === action?.id);
+        if (realIndex >= 0) { state.actions[realIndex].status = "Fechada"; state.actions[realIndex].updatedAt = new Date().toISOString(); }
       }
-      saveState(); renderSessionActions(); renderActions(); renderToday(); toast("Ação fechada.");
+      saveState(); if (state.active) renderSessionActions(); renderActions(); renderToday(); toast("Ação fechada.");
     }));
     $$(".delete-action", root).forEach((btn) => btn.addEventListener("click", () => {
       const card = btn.closest(".action-card");
       const index = Number(card.dataset.actionIndex);
       const scope = card.dataset.actionScope;
+      const actionId = card.dataset.actionId;
       if (!confirm("Eliminar esta ação?")) return;
       if (scope === "session") state.active.actions.splice(index, 1);
       else {
-        const action = filteredActions()[index] || state.actions[index];
-        state.actions = state.actions.filter((a) => a.id !== action.id);
+        const action = state.actions.find((a) => a.id === actionId) || filteredActions()[index] || state.actions[index];
+        state.actions = state.actions.filter((a) => a.id !== action?.id);
       }
-      saveState(); renderSessionActions(); renderActions(); renderToday();
+      saveState(); if (state.active) renderSessionActions(); renderActions(); renderToday();
     }));
   }
 
@@ -688,7 +856,15 @@
       session
     };
     state.reports.unshift(report);
-    session.actions.forEach((action) => state.actions.unshift({ ...action, source: session.title, checkpointReportId: report.id }));
+    session.actions.forEach((action) => state.actions.unshift(normalizeAction({
+      ...action,
+      source: session.title,
+      sourceType: checkpointById(session.checkpointId).type === "meeting" ? "Reunião" : (action.sourceType || "Checkpoint"),
+      checkpointId: session.checkpointId,
+      area: action.area || inferAreaFromCheckpoint(session.checkpointId, session.title),
+      checkpointReportId: report.id,
+      updatedAt: new Date().toISOString()
+    })));
     state.active = null;
     selectedReportId = report.id;
     saveState();
@@ -808,20 +984,149 @@ Cumprimentos,
 Fábio`;
   }
 
+  function getActionFilterValues() {
+    const value = (id) => $(`#${id}`)?.value || "";
+    return {
+      search: value("actionSearch").trim().toLowerCase(),
+      owner: value("actionOwnerFilter"),
+      sourceType: value("actionSourceTypeFilter"),
+      checkpointId: value("actionCheckpointFilter"),
+      area: value("actionAreaFilter"),
+      priority: value("actionPriorityFilter"),
+      status: value("actionStatusFilter"),
+      impactType: value("actionImpactFilter"),
+      dueFrom: value("actionDueFromFilter"),
+      dueTo: value("actionDueToFilter"),
+      createdFrom: value("actionCreatedFromFilter"),
+      createdTo: value("actionCreatedToFilter"),
+      lazaro: value("actionLazaroFilter"),
+      sort: value("actionSortFilter") || "dueAsc"
+    };
+  }
+
+  function actionMatchesQuickFilter(a) {
+    if (actionFilter === "all") return true;
+    if (actionFilter === "open") return a.status !== "Fechada";
+    if (actionFilter === "overdue") return isOverdue(a);
+    if (actionFilter === "critical") return a.priority === "Crítica" || a.status === "Escalada" || a.status === "Bloqueada";
+    if (actionFilter === "closed") return a.status === "Fechada";
+    return true;
+  }
+
+  function actionMatchesAdvancedFilters(action, f) {
+    const a = normalizeAction(action);
+    const checkpointLabel = a.checkpointId ? checkpointTitle(a.checkpointId) : (a.source || "Manual");
+    const haystack = [a.title, a.owner, a.impact, a.status, a.priority, a.source, a.sourceType, checkpointLabel, a.area ? areaNameById(a.area) : "", a.impactType]
+      .join(" ").toLowerCase();
+    if (f.search && !haystack.includes(f.search)) return false;
+    if (f.owner && (a.owner || "") !== f.owner) return false;
+    if (f.sourceType && a.sourceType !== f.sourceType) return false;
+    if (f.checkpointId && a.checkpointId !== f.checkpointId) return false;
+    if (f.area && a.area !== f.area) return false;
+    if (f.priority && a.priority !== f.priority) return false;
+    if (f.status && a.status !== f.status) return false;
+    if (f.impactType && a.impactType !== f.impactType) return false;
+    const due = dateOnly(a.due);
+    if (f.dueFrom && (!due || due < f.dueFrom)) return false;
+    if (f.dueTo && (!due || due > f.dueTo)) return false;
+    const created = dateOnly(a.createdAt);
+    if (f.createdFrom && (!created || created < f.createdFrom)) return false;
+    if (f.createdTo && (!created || created > f.createdTo)) return false;
+    if (f.lazaro === "missingOwner" && a.owner) return false;
+    if (f.lazaro === "missingDue" && a.due) return false;
+    if (f.lazaro === "missingOwnerOrDue" && a.owner && a.due) return false;
+    if (f.lazaro === "overdue" && !isOverdue(a)) return false;
+    if (f.lazaro === "redWithoutPlan" && !(a.priority === "Crítica" || a.status === "Bloqueada" || a.status === "Escalada")) return false;
+    return true;
+  }
+
+  function sortActions(list, sort) {
+    const farFuture = "9999-12-31";
+    return [...list].sort((left, right) => {
+      const a = normalizeAction(left), b = normalizeAction(right);
+      if (sort === "dueDesc") return (b.due || "0000-00-00").localeCompare(a.due || "0000-00-00");
+      if (sort === "criticalFirst") return priorityRank(b.priority) - priorityRank(a.priority) || (a.due || farFuture).localeCompare(b.due || farFuture);
+      if (sort === "ownerAsc") return (a.owner || "zzz").localeCompare(b.owner || "zzz", "pt") || (a.due || farFuture).localeCompare(b.due || farFuture);
+      if (sort === "meetingAsc") return (a.source || "zzz").localeCompare(b.source || "zzz", "pt") || (a.due || farFuture).localeCompare(b.due || farFuture);
+      if (sort === "createdAsc") return (a.createdAt || "").localeCompare(b.createdAt || "");
+      if (sort === "createdDesc") return (b.createdAt || "").localeCompare(a.createdAt || "");
+      return (a.due || farFuture).localeCompare(b.due || farFuture) || priorityRank(b.priority) - priorityRank(a.priority);
+    });
+  }
+
   function filteredActions() {
-    const list = [...state.actions];
-    if (actionFilter === "all") return list;
-    if (actionFilter === "open") return list.filter((a) => a.status !== "Fechada");
-    if (actionFilter === "overdue") return list.filter(isOverdue);
-    if (actionFilter === "critical") return list.filter((a) => a.priority === "Crítica" || a.status === "Escalada" || a.status === "Bloqueada");
-    if (actionFilter === "closed") return list.filter((a) => a.status === "Fechada");
-    return list;
+    const f = getActionFilterValues();
+    const normalized = state.actions.map(normalizeAction);
+    return sortActions(normalized.filter((a) => actionMatchesQuickFilter(a) && actionMatchesAdvancedFilters(a, f)), f.sort);
+  }
+
+  function populateOwnerFilter() {
+    const select = $("#actionOwnerFilter");
+    if (!select) return;
+    const current = select.value;
+    const owners = [...new Set(state.actions.map((a) => (a.owner || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt"));
+    select.innerHTML = `<option value="">Todos</option>${owners.map((o) => `<option value="${escapeHtml(o)}" ${current === o ? "selected" : ""}>${escapeHtml(o)}</option>`).join("")}`;
+  }
+
+  function renderActionsSummary(list) {
+    const all = state.actions.map(normalizeAction);
+    const open = all.filter((a) => a.status !== "Fechada");
+    const overdue = list.filter(isOverdue).length;
+    const critical = list.filter((a) => a.priority === "Crítica" || a.status === "Bloqueada" || a.status === "Escalada").length;
+    const missingOwner = list.filter((a) => !a.owner).length;
+    const missingDue = list.filter((a) => !a.due).length;
+    const el = $("#actionsSummary");
+    if (!el) return;
+    el.innerHTML = [
+      [list.length, "ações neste filtro"],
+      [open.length, "abertas no total"],
+      [overdue, "atrasadas filtradas"],
+      [critical, "críticas/bloqueadas"],
+      [missingOwner, "sem dono"],
+      [missingDue, "sem prazo"]
+    ].map(([value, label]) => `<div class="mini-stat"><strong>${value}</strong><span>${label}</span></div>`).join("");
   }
 
   function renderActions() {
+    populateOwnerFilter();
     const list = filteredActions();
-    $("#actionsBoard").innerHTML = list.length ? list.map((a, i) => actionHtml(a, i, "global")).join("") : `<p class="muted">Sem ações neste filtro.</p>`;
+    renderActionsSummary(list);
+    $("#actionsBoard").innerHTML = list.length ? list.map((a, i) => actionHtml(a, i, "global")).join("") : `<p class="muted">Sem ações neste filtro. Ajusta os filtros ou cria uma nova ação.</p>`;
     bindActionCardEvents($("#actionsBoard"));
+  }
+
+  function resetActionFilters() {
+    ["actionSearch", "actionOwnerFilter", "actionSourceTypeFilter", "actionCheckpointFilter", "actionAreaFilter", "actionPriorityFilter", "actionStatusFilter", "actionImpactFilter", "actionDueFromFilter", "actionDueToFilter", "actionCreatedFromFilter", "actionCreatedToFilter", "actionLazaroFilter"].forEach((id) => { const el = $(`#${id}`); if (el) el.value = ""; });
+    const sort = $("#actionSortFilter");
+    if (sort) sort.value = "dueAsc";
+    renderActions();
+    toast("Filtros limpos.");
+  }
+
+  function actionsToMarkdown(list) {
+    if (!list.length) return "Sem ações no filtro selecionado.";
+    return `# Ações filtradas — Walter FMT\n\n${list.map((a, idx) => {
+      const n = normalizeAction(a);
+      return `${idx + 1}. [${n.status}] ${n.title}\n   - Dono: ${n.owner || "SEM DONO"}\n   - Prazo: ${formatDate(n.due)}\n   - Criticidade: ${n.priority}\n   - Origem: ${n.sourceType} / ${n.source || "Manual"}\n   - Área: ${n.area ? areaNameById(n.area) : "Sem área"}\n   - Impacto: ${n.impactType || "Não classificado"} — ${n.impact || "n/a"}`;
+    }).join("\n")}`;
+  }
+
+  async function copyFilteredActions() {
+    const text = actionsToMarkdown(filteredActions());
+    await navigator.clipboard.writeText(text).catch(() => null);
+    toast("Lista de ações copiada.");
+  }
+
+  function csvEscape(value) {
+    return `"${String(value ?? "").replaceAll('"', '""')}"`;
+  }
+
+  function downloadFilteredActionsCsv() {
+    const list = filteredActions().map(normalizeAction);
+    const header = ["Ação", "Dono", "Prazo", "Estado", "Criticidade", "Origem", "Reunião/Checkpoint", "Área", "Impacto", "Detalhe impacto", "Criada", "Atualizada"];
+    const rows = list.map((a) => [a.title, a.owner || "SEM DONO", formatDate(a.due), a.status, a.priority, a.sourceType, a.source, a.area ? areaNameById(a.area) : "", a.impactType, a.impact, dateOnly(a.createdAt), dateOnly(a.updatedAt)]);
+    const csv = [header, ...rows].map((r) => r.map(csvEscape).join(";")).join("\n");
+    downloadText(`fmt-acoes-filtradas-${todayISO()}.csv`, csv);
   }
 
   function renderRadar() {

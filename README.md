@@ -146,3 +146,29 @@ service cloud.firestore {
 - tópicos recorrentes
 - radar cultural
 - histórico operacional
+
+## V3 — Filtros avançados de ações
+
+Esta versão adiciona uma camada de comando no separador **Ações** para filtrar, ordenar e exportar ações por:
+
+- pesquisa livre;
+- responsável / dono;
+- cockpit / origem;
+- reunião / checkpoint;
+- área;
+- criticidade;
+- estado;
+- impacto principal;
+- prazo desde / até;
+- data de criação desde / até;
+- disciplina Lázaro: sem dono, sem prazo, atrasadas, críticas/bloqueadas;
+- ordenação por prazo, criticidade, responsável, reunião ou data de criação.
+
+Também foram adicionados:
+
+- resumo automático das ações filtradas;
+- cópia da lista filtrada em formato markdown;
+- download CSV das ações filtradas;
+- novos campos no editor de ações: origem, reunião/checkpoint, área e impacto principal.
+
+Regra cultural aplicada: ação sem dono e sem prazo fica visível e filtrável. KPI vermelho sem plano não entra na sala.

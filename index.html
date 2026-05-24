@@ -229,13 +229,109 @@
           </div>
           <button class="primary" id="newGlobalActionBtn">+ ação</button>
         </div>
-        <div class="filter-row">
+        <div class="filter-row quick-filters">
           <button class="filter active" data-action-filter="open">Abertas</button>
           <button class="filter" data-action-filter="overdue">Atrasadas</button>
           <button class="filter" data-action-filter="critical">Críticas</button>
           <button class="filter" data-action-filter="closed">Fechadas</button>
           <button class="filter" data-action-filter="all">Todas</button>
         </div>
+
+        <div class="action-filter-panel">
+          <div class="section-head compact-head">
+            <div>
+              <p class="eyebrow">Filtro avançado</p>
+              <h3>Encontrar ações por cockpit, reunião, responsável, criticidade e data</h3>
+            </div>
+            <div class="button-row right no-margin">
+              <button class="ghost" id="resetActionFiltersBtn">Limpar filtros</button>
+              <button class="secondary" id="copyFilteredActionsBtn">Copiar lista</button>
+              <button class="secondary" id="downloadFilteredActionsBtn">Download CSV</button>
+            </div>
+          </div>
+
+          <div class="form-grid filter-grid">
+            <label>Pesquisa livre
+              <input id="actionSearch" placeholder="ação, dono, impacto, reunião, cliente..." />
+            </label>
+            <label>Responsável / dono
+              <select id="actionOwnerFilter"><option value="">Todos</option></select>
+            </label>
+            <label>Cockpit / origem
+              <select id="actionSourceTypeFilter">
+                <option value="">Todos</option>
+                <option>Manual</option>
+                <option>Checkpoint</option>
+                <option>Reunião</option>
+                <option>KPI</option>
+                <option>Playbook</option>
+              </select>
+            </label>
+            <label>Reunião / checkpoint
+              <select id="actionCheckpointFilter"><option value="">Todas</option></select>
+            </label>
+            <label>Área
+              <select id="actionAreaFilter"><option value="">Todas</option></select>
+            </label>
+            <label>Criticidade
+              <select id="actionPriorityFilter">
+                <option value="">Todas</option>
+                <option>Normal</option>
+                <option>Alta</option>
+                <option>Crítica</option>
+              </select>
+            </label>
+            <label>Estado
+              <select id="actionStatusFilter">
+                <option value="">Todos</option>
+                <option>Aberta</option>
+                <option>Em curso</option>
+                <option>Bloqueada</option>
+                <option>Escalada</option>
+                <option>Fechada</option>
+              </select>
+            </label>
+            <label>Impacto
+              <select id="actionImpactFilter"><option value="">Todos</option></select>
+            </label>
+            <label>Prazo desde
+              <input id="actionDueFromFilter" type="date" />
+            </label>
+            <label>Prazo até
+              <input id="actionDueToFilter" type="date" />
+            </label>
+            <label>Criada desde
+              <input id="actionCreatedFromFilter" type="date" />
+            </label>
+            <label>Criada até
+              <input id="actionCreatedToFilter" type="date" />
+            </label>
+            <label>Disciplina Lázaro
+              <select id="actionLazaroFilter">
+                <option value="">Todas</option>
+                <option value="missingOwner">Sem dono</option>
+                <option value="missingDue">Sem prazo</option>
+                <option value="missingOwnerOrDue">Sem dono ou sem prazo</option>
+                <option value="overdue">Atrasadas</option>
+                <option value="redWithoutPlan">Críticas/bloqueadas</option>
+              </select>
+            </label>
+            <label>Ordenar por
+              <select id="actionSortFilter">
+                <option value="dueAsc">Prazo mais próximo</option>
+                <option value="dueDesc">Prazo mais distante</option>
+                <option value="criticalFirst">Criticidade</option>
+                <option value="ownerAsc">Responsável</option>
+                <option value="meetingAsc">Reunião/checkpoint</option>
+                <option value="createdDesc">Mais recentes</option>
+                <option value="createdAsc">Mais antigas</option>
+              </select>
+            </label>
+          </div>
+
+          <div id="actionsSummary" class="action-summary"></div>
+        </div>
+
         <div id="actionsBoard" class="stack"></div>
       </article>
     </section>
